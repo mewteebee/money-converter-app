@@ -136,3 +136,18 @@ document.querySelectorAll('.fav-load').forEach(button => {
         convert();
     });
 });
+
+// Swap button functionality
+const swapBtn = document.getElementById('swap');
+if (swapBtn) {
+    swapBtn.addEventListener('click', () => {
+        const fromSelect = document.getElementById('from');
+        const toSelect = document.getElementById('to');
+
+        const temp = fromSelect.value;
+        fromSelect.value = toSelect.value;
+        toSelect.value = temp;
+
+        scheduleConvert();
+    });
+}
