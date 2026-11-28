@@ -1,4 +1,4 @@
-   package converter
+package converter
 
 import (
 	"encoding/json"
@@ -58,7 +58,7 @@ type CurrencyCode struct {
 
 // SupportedCodesResponse maps the JSON structure returned by the /codes endpoint.
 type SupportedCodesResponse struct {
-	Result        string     `json:"result"`
+	Result         string     `json:"result"`
 	SupportedCodes [][]string `json:"supported_codes"`
 }
 

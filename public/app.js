@@ -1,82 +1,149 @@
 let currencies = [];
+let debounceTimer;
+let activeController = null;
 
+// Fetch currency codes from backend and populate all dropdowns
 async function loadCurrencies() {
-    const response = await fetch('/codes');
-    currencies = await response.json();
+    try {
+        const response = await fetch('/codes');
+        if (!response.ok) return;
 
-    populateSelect(document.getElementById('from'));
-    populateSelect(document.getElementById('to'));
+        currencies = await response.json();
 
-    document.querySelectorAll('.fav-from, .fav-to').forEach(populateSelect);
+        populateSelect(document.getElementById('from'));
 
-    loadFavoritesIntoDropdowns();
+        const toSelect = document.getElementById('to');
+        populateSelect(toSelect);
+        if (toSelect.options.length > 1) {
+            toSelect.selectedIndex = 1; // Default to second currency so 'from' and 'to' differ
+        }
+
+        document.querySelectorAll('.fav-from, .fav-to').forEach(populateSelect);
+        loadFavoritesIntoDropdowns();
+    } catch (err) {
+        console.error('Failed to load currencies:', err);
+    }
 }
 
+// Fill a <select> element with currency options
 function populateSelect(select) {
+    if (!select) return;
+    select.innerHTML = '';
+
     for (const currency of currencies) {
+        const code = currency.Code || currency.code;
+        const name = currency.Name || currency.name;
+        if (!code) continue;
+
         const option = document.createElement('option');
-        option.value = currency.Code;
-        option.textContent = `${currency.Code} - ${currency.Name}`;
+        option.value = code;
+        option.textContent = name ? `${code} - ${name}` : code;
         select.appendChild(option);
     }
 }
 
-loadCurrencies();
-
-let debounceTimer;
-
+// Wait 400ms after typing stops before calling the API
 function scheduleConvert() {
     clearTimeout(debounceTimer);
     debounceTimer = setTimeout(convert, 400);
 }
 
+// Validate inputs and fetch converted amount
 async function convert() {
-    const amount = document.getElementById('amount').value;
+    const amountRaw = document.getElementById('amount').value.trim();
+    const amount = parseFloat(amountRaw);
     const from = document.getElementById('from').value;
     const to = document.getElementById('to').value;
     const resultDiv = document.getElementById('result');
 
-    if (!amount || !from || !to) {
+    // Block empty, invalid, zero, or negative inputs
+    if (!amountRaw || Number.isNaN(amount) || amount <= 0 || !from || !to) {
         resultDiv.textContent = '';
         return;
     }
 
-    const response = await fetch(`/convert?amount=${amount}&from=${from}&to=${to}`);
-
-    if (!response.ok) {
-        resultDiv.textContent = 'Conversion failed';
+    // Handle identical currencies locally to save an API call
+    if (from === to) {
+        const formatted = amount.toFixed(2);
+        resultDiv.textContent = `${amountRaw} ${from} = ${formatted} ${to}`;
         return;
     }
 
-    const data = await response.json();
-    const result = data.Result.toFixed(2);
-    resultDiv.textContent = `${amount} ${from} = ${result} ${to}`;
+    // Cancel any previous in-flight request to prevent race conditions
+    if (activeController) {
+        activeController.abort();
+    }
+    activeController = new AbortController();
 
-    saveToHistory({ amount, from, to, result });
+    try {
+        const params = new URLSearchParams({
+            amount: amountRaw,
+            from,
+            to,
+        });
+
+        const response = await fetch(`/convert?${params.toString()}`, {
+            signal: activeController.signal,
+        });
+
+        if (!response.ok) {
+            resultDiv.textContent = 'Conversion failed';
+            return;
+        }
+
+        const data = await response.json();
+        const result = Number(data.Result).toFixed(2);
+        resultDiv.textContent = `${amountRaw} ${from} = ${result} ${to}`;
+
+        saveToHistory({ amount: amountRaw, from, to, result });
+    } catch (err) {
+        if (err.name !== 'AbortError') {
+            resultDiv.textContent = 'Conversion failed';
+        }
+    }
 }
 
-document.getElementById('amount').addEventListener('input', scheduleConvert);
-document.getElementById('from').addEventListener('change', scheduleConvert);
-document.getElementById('to').addEventListener('change', scheduleConvert);
-
+// Read conversion history from localStorage safely
 function loadHistory() {
-    const raw = localStorage.getItem('history');
-    return raw ? JSON.parse(raw) : [];
+    try {
+        const raw = localStorage.getItem('history');
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        localStorage.removeItem('history');
+        return [];
+    }
 }
 
+// Save conversion to history (skip consecutive duplicates, cap at 5)
 function saveToHistory(entry) {
     const history = loadHistory();
-    history.unshift(entry); // newest first
-    if (history.length > 5) {
-        history.pop(); // drop oldest
+    const latest = history[0];
+
+    if (
+        latest &&
+        latest.amount === entry.amount &&
+        latest.from === entry.from &&
+        latest.to === entry.to
+    ) {
+        return;
     }
+
+    history.unshift(entry);
+    if (history.length > 5) {
+        history.pop();
+    }
+
     localStorage.setItem('history', JSON.stringify(history));
     renderHistory();
 }
 
+// Render history items in the DOM
 function renderHistory() {
     const history = loadHistory();
     const historyList = document.getElementById('history-list');
+    if (!historyList) return;
+
     historyList.innerHTML = '';
 
     for (const entry of history) {
@@ -86,68 +153,9 @@ function renderHistory() {
     }
 }
 
-renderHistory();
-
+// Read saved favorite pairs from localStorage safely
 function loadFavorites() {
-    const raw = localStorage.getItem('favorites');
-    return raw ? JSON.parse(raw) : [null, null, null];
-}
-
-function saveFavorites(favorites) {
-    localStorage.setItem('favorites', JSON.stringify(favorites));
-}
-
-function loadFavoritesIntoDropdowns() {
-    const favorites = loadFavorites();
-
-    document.querySelectorAll('.fav-from').forEach(select => {
-        const index = select.dataset.index;
-        if (favorites[index]) select.value = favorites[index].from;
-    });
-
-    document.querySelectorAll('.fav-to').forEach(select => {
-        const index = select.dataset.index;
-        if (favorites[index]) select.value = favorites[index].to;
-    });
-}
-
-function saveFavoriteRow(index) {
-    const fromSelect = document.querySelector(`.fav-from[data-index="${index}"]`);
-    const toSelect = document.querySelector(`.fav-to[data-index="${index}"]`);
-
-    const favorites = loadFavorites();
-    favorites[index] = { from: fromSelect.value, to: toSelect.value };
-    saveFavorites(favorites);
-}
-
-document.querySelectorAll('.fav-from, .fav-to').forEach(select => {
-    select.addEventListener('change', () => saveFavoriteRow(select.dataset.index));
-});
-
-document.querySelectorAll('.fav-load').forEach(button => {
-    button.addEventListener('click', () => {
-        const index = button.dataset.index;
-        const favorites = loadFavorites();
-        const pair = favorites[index];
-        if (!pair) return;
-
-        document.getElementById('from').value = pair.from;
-        document.getElementById('to').value = pair.to;
-        convert();
-    });
-});
-
-// Swap button functionality
-const swapBtn = document.getElementById('swap');
-if (swapBtn) {
-    swapBtn.addEventListener('click', () => {
-        const fromSelect = document.getElementById('from');
-        const toSelect = document.getElementById('to');
-
-        const temp = fromSelect.value;
-        fromSelect.value = toSelect.value;
-        toSelect.value = temp;
-
-        scheduleConvert();
-    });
-}
+    try {
+        const raw = localStorage.getItem('favorites');
+        const parsed = raw ? JSON.parse(raw) : [null, null, null];
+        return Array.isArray(parsed) ? parsed :

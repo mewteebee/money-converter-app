@@ -80,6 +80,7 @@ func main() {
 	})
 
 	// 6. Start server
-	fmt.Println("Starting server on :8080")
-	log.Fatal(http.ListenAndServe(":8080", nil))
+	port := ":8080"
+	fmt.Printf("Server running at http://localhost%s\n", port)
+	log.Fatal(http.ListenAndServe(port, nil))
 }
